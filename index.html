@@ -5968,7 +5968,7 @@
     // BUILD DETAILS WORKSHEET (تفاصيل الجلسات)
     // ------------------------------------------------------
     const detRowsXml = [];
-    const detMerges = ['A1:M1', 'A2:M2'];
+    const detMerges = ['A1:N1', 'A2:N2'];
     detRowsXml.push(`<row r="1" ht="34" customHeight="1">${_xlStrCell('A1', `${venue} — ${sheetTitle} (تفاصيل الجلسات)`, 1)}</row>`);
     detRowsXml.push(`<row r="2" ht="22" customHeight="1">${_xlStrCell('A2', `${subtitle}  •  شيت أوتوماتيكي محمي للقراءة فقط`, 2)}</row>`);
 
@@ -6016,7 +6016,8 @@
           _xlNumCell(`J${r}`, p.cash, sGrn),
           _xlNumCell(`K${r}`, p.insta, sPrp),
           _xlNumCell(`L${r}`, p.vf, sRed),
-          _xlNumCell(`M${r}`, p.total, sTot, `J${r}+K${r}+L${r}`)
+          _xlNumCell(`M${r}`, p.total, sTot, `J${r}+K${r}+L${r}`),
+          _xlStrCell(`N${r}`, p.handledBy || '—', sTxt)
         ].join('')}</row>`);
       });
     }
@@ -6326,6 +6327,38 @@
     return _buildZipStore(files);
   }
 
+  function uint8ToBase64(bytes) {
+    let bin = '';
+    const chunk = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunk) {
+      bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+    }
+    return btoa(bin);
+  }
+
+  function triggerUniversalDownload(filename, mimeType, bytesOrString) {
+    const bytes = (typeof bytesOrString === 'string')
+      ? new TextEncoder().encode(bytesOrString)
+      : (bytesOrString instanceof Uint8Array ? bytesOrString : new Uint8Array(bytesOrString));
+
+    if (window.AndroidDownloader && typeof window.AndroidDownloader.saveBase64File === 'function') {
+      try {
+        window.AndroidDownloader.saveBase64File(filename, mimeType, uint8ToBase64(bytes));
+        return;
+      } catch (e) {}
+    }
+    const blob = new Blob([bytes], { type: mimeType });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => {
+      try { document.body.removeChild(a); } catch (e) {}
+      URL.revokeObjectURL(a.href);
+    }, 5000);
+  }
+
   function downloadLockedExcelReport(period, customRows = null, customLabel = null) {
     if (!isOwnerOrDeveloper()) {
       toast('هذه الميزة متاحة لصاحب المكان والمبرمج فقط', true);
@@ -6342,12 +6375,7 @@
     const title = customLabel || m.title;
     const rows = customRows || filterRowsByPeriod(period);
     const xlsxBytes = buildRealXlsxBytes(title, m.sub, rows, Boolean(m.dash));
-    const blob = new Blob([xlsxBytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = m.fname;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    triggerUniversalDownload(m.fname, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', xlsxBytes);
     toast(`📥 تم تنزيل ${title} بصيغة Excel (.xlsx)${m.dash ? ' شامل الداشبورد والرسوم البيانية' : ''} — محمي للقراءة فقط`);
   }
 
@@ -9020,11 +9048,7 @@
     state.history.forEach(r => {
       lines.push([r.date, r.deviceName, r.customer, r.mode === 'multi' ? 'مالتي' : 'فردي', r.startTime, r.endTime, r.durationMins, r.playCost, r.ordersCost, r.total, r.handledBy || '—'].map(v => `"${String(v).replace(/"/g,'""')}"`).join(','));
     });
-    const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `playstation_revenue_${todayStr(0)}.csv`;
-    a.click();
+    triggerUniversalDownload(`playstation_revenue_${todayStr(0)}.csv`, 'text/csv;charset=utf-8', '\uFEFF' + lines.join('\n'));
     toast('تم تصدير ملف CSV');
   });
 
