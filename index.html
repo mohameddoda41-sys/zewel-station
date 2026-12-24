@@ -3,6 +3,10 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+<meta http-equiv="Pragma" content="no-cache" />
+<meta http-equiv="Expires" content="0" />
+<meta name="zewel-build" content="20261224-2030" />
 <title>ZEWEL STATION — نظام إدارة وتأجير 15 جهاز</title>
   <meta name="theme-color" content="#070b14" />
   <meta name="application-name" content="ZEWEL STATION" />
@@ -10443,6 +10447,32 @@
   checkAutoStartOnlineBookings();
   syncAlarmEngine();
   startFirebasePolling();
+
+  // Auto-detect new index.html deployments on GitHub Pages without Clear Data
+  (function initAutoBuildUpdater() {
+    if (!/^https?:$/i.test(location.protocol)) return;
+    const localBuild = (document.querySelector('meta[name="zewel-build"]')?.getAttribute('content') || '').trim();
+    if (!localBuild) return;
+    let reloading = false;
+    async function checkNewBuild() {
+      if (reloading) return;
+      try {
+        const res = await fetch(`${location.origin}${location.pathname}?_cb=${Date.now()}`, { cache: 'no-store' });
+        if (!res.ok) return;
+        const txt = await res.text();
+        const m = txt.match(/<meta\s+name=["']zewel-build["']\s+content=["']([^"']+)["']/i);
+        const remoteBuild = m ? m[1].trim() : '';
+        if (remoteBuild && remoteBuild !== localBuild) {
+          reloading = true;
+          const url = new URL(location.href);
+          url.searchParams.set('v', remoteBuild);
+          location.replace(url.toString());
+        }
+      } catch (e) {}
+    }
+    setTimeout(checkNewBuild, 2500);
+    setInterval(checkNewBuild, 45000);
+  })();
   timerHandle = setInterval(() => {
     updateClock();
     syncCustomerCafeVisibilityLive();
