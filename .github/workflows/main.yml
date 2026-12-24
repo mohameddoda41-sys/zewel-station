@@ -23,49 +23,51 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Generate Android project from index.html
+      - name: Generate Android App Project
         run: |
+          mkdir -p android_app/app/src/main/java/com/zewelstation/app
+          mkdir -p android_app/app/src/main/res/mipmap-xxxhdpi
+          mkdir -p android_app/app/src/main/res/values
+
           python3 - << 'PYEOF'
-          import os, re, base64, shutil
+          import base64, os, re
+          if os.path.exists("index.html"):
+              txt = open("index.html", encoding="utf-8", errors="ignore").read()
+              m = re.search(r'<link[^>]+rel="icon"[^>]+href="data:image/png;base64,([^"]+)"', txt)
+              if m:
+                  open("android_app/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png", "wb").write(base64.b64decode(m.group(1)))
+          PYEOF
 
-          os.makedirs("app/src/main/assets", exist_ok=True)
-          os.makedirs("app/src/main/java/com/zewelstation/app", exist_ok=True)
-          os.makedirs("app/src/main/res/values", exist_ok=True)
-          os.makedirs("app/src/main/res/mipmap-xxxhdpi", exist_ok=True)
-
-          shutil.copy2("index.html", "app/src/main/assets/index.html")
-
-          with open("index.html", "r", encoding="utf-8") as f:
-              html = f.read()
-          m = re.search(r'<link\s+rel="icon"[^>]*href="data:image/png;base64,([^"]+)"', html)
-          if m:
-              with open("app/src/main/res/mipmap-xxxhdpi/ic_launcher.png", "wb") as out:
-                  out.write(base64.b64decode(m.group(1)))
-
-          def wf(path, text):
-              with open(path, "w", encoding="utf-8", newline="\n") as f:
-                  f.write(text)
-
-          wf("settings.gradle", """pluginManagement {
-              repositories { google(); mavenCentral(); gradlePluginPortal() }
+          cat << 'EOF' > android_app/settings.gradle
+          pluginManagement {
+              repositories {
+                  google()
+                  gradlePluginPortal()
+              }
           }
           dependencyResolutionManagement {
               repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
-              repositories { google(); mavenCentral() }
+              repositories {
+                  google()
+              }
           }
-          rootProject.name = "ZewelStation"
+          rootProject.name = "ZEWEL STATION"
           include ':app'
-          """)
+          EOF
 
-          wf("build.gradle", """plugins {
-              id 'com.android.application' version '8.5.2' apply false
+          cat << 'EOF' > android_app/gradle.properties
+          android.useAndroidX=false
+          org.gradle.jvmargs=-Xmx2048m
+          EOF
+
+          cat << 'EOF' > android_app/build.gradle
+          plugins {
+              id 'com.android.application' version '8.3.2' apply false
           }
-          """)
+          EOF
 
-          wf("gradle.properties", """org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
-          """)
-
-          wf("app/build.gradle", """plugins {
+          cat << 'EOF' > android_app/app/build.gradle
+          plugins {
               id 'com.android.application'
           }
           android {
@@ -73,42 +75,48 @@ jobs:
               compileSdk 34
               defaultConfig {
                   applicationId "com.zewelstation.app"
-                  minSdk 23
+                  minSdk 24
                   targetSdk 34
                   versionCode 2
-                  versionName "1.1"
-              }
-              buildTypes {
-                  release {
-                      minifyEnabled false
-                      signingConfig signingConfigs.debug
-                  }
+                  versionName "2.0"
               }
               compileOptions {
                   sourceCompatibility JavaVersion.VERSION_17
                   targetCompatibility JavaVersion.VERSION_17
               }
           }
-          dependencies {}
-          """)
+          dependencies {
+          }
+          EOF
 
-          wf("app/src/main/AndroidManifest.xml", """<?xml version="1.0" encoding="utf-8"?>
+          cat << 'EOF' > android_app/app/src/main/res/values/styles.xml
+          <resources>
+              <style name="AppTheme" parent="android:Theme.Material.NoActionBar">
+                  <item name="android:windowBackground">#070B14</item>
+                  <item name="android:statusBarColor">#070B14</item>
+                  <item name="android:navigationBarColor">#070B14</item>
+              </style>
+          </resources>
+          EOF
+
+          ICON_ATTR=""
+          if [ -f "android_app/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png" ]; then
+            ICON_ATTR='android:icon="@mipmap/ic_launcher"'
+          fi
+
+          cat << EOF > android_app/app/src/main/AndroidManifest.xml
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
               <uses-permission android:name="android.permission.INTERNET" />
-              <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
               <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
               <application
-                  android:allowBackup="true"
-                  android:icon="@mipmap/ic_launcher"
                   android:label="ZEWEL STATION"
-                  android:roundIcon="@mipmap/ic_launcher"
-                  android:supportsRtl="true"
-                  android:theme="@style/Theme.ZewelStation"
-                  android:usesCleartextTraffic="true">
+                  $ICON_ATTR
+                  android:usesCleartextTraffic="true"
+                  android:theme="@style/AppTheme">
                   <activity
                       android:name=".MainActivity"
-                      android:configChanges="orientation|screenSize|keyboardHidden"
-                      android:exported="true">
+                      android:exported="true"
+                      android:configChanges="orientation|screenSize|keyboardHidden">
                       <intent-filter>
                           <action android:name="android.intent.action.MAIN" />
                           <category android:name="android.intent.category.LAUNCHER" />
@@ -116,23 +124,13 @@ jobs:
                   </activity>
               </application>
           </manifest>
-          """)
+          EOF
 
-          wf("app/src/main/res/values/styles.xml", """<?xml version="1.0" encoding="utf-8"?>
-          <resources>
-              <style name="Theme.ZewelStation" parent="@android:style/Theme.DeviceDefault.NoActionBar">
-                  <item name="android:statusBarColor">#070b14</item>
-                  <item name="android:navigationBarColor">#070b14</item>
-                  <item name="android:windowBackground">#070b14</item>
-              </style>
-          </resources>
-          """)
-
-          wf("app/src/main/java/com/zewelstation/app/MainActivity.java", """package com.zewelstation.app;
+          cat << 'EOF' > android_app/app/src/main/java/com/zewelstation/app/MainActivity.java
+          package com.zewelstation.app;
 
           import android.annotation.SuppressLint;
           import android.app.Activity;
-          import android.content.ContentResolver;
           import android.content.ContentValues;
           import android.content.Intent;
           import android.net.Uri;
@@ -153,52 +151,14 @@ jobs:
           import java.io.OutputStream;
 
           public class MainActivity extends Activity {
+              private static final String LIVE_URL = "https://mohameddoda41-sys.github.io/zewel-station/";
               private WebView webView;
-
-              public class AndroidDownloadBridge {
-                  @JavascriptInterface
-                  public void saveBase64File(final String filename, final String mimeType, final String base64Data) {
-                      try {
-                          byte[] data = Base64.decode(base64Data, Base64.DEFAULT);
-                          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                              ContentValues values = new ContentValues();
-                              values.put(MediaStore.Downloads.DISPLAY_NAME, filename);
-                              values.put(MediaStore.Downloads.MIME_TYPE, mimeType);
-                              values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
-                              ContentResolver resolver = getContentResolver();
-                              Uri uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
-                              if (uri != null) {
-                                  try (OutputStream out = resolver.openOutputStream(uri)) {
-                                      if (out != null) out.write(data);
-                                  }
-                              }
-                          } else {
-                              File dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
-                              if (!dir.exists()) dir.mkdirs();
-                              File file = new File(dir, filename);
-                              try (FileOutputStream out = new FileOutputStream(file)) {
-                                  out.write(data);
-                              }
-                          }
-                          runOnUiThread(() -> Toast.makeText(
-                              MainActivity.this,
-                              "✅ تم حفظ الشيت في التنزيلات (Downloads): " + filename,
-                              Toast.LENGTH_LONG
-                          ).show());
-                      } catch (final Exception e) {
-                          runOnUiThread(() -> Toast.makeText(
-                              MainActivity.this,
-                              "❌ تعذر حفظ الملف: " + e.getMessage(),
-                              Toast.LENGTH_LONG
-                          ).show());
-                      }
-                  }
-              }
 
               @SuppressLint("SetJavaScriptEnabled")
               @Override
               protected void onCreate(Bundle savedInstanceState) {
                   super.onCreate(savedInstanceState);
+
                   webView = new WebView(this);
                   webView.setBackgroundColor(0xFF070B14);
                   setContentView(webView);
@@ -207,20 +167,22 @@ jobs:
                   s.setJavaScriptEnabled(true);
                   s.setDomStorageEnabled(true);
                   s.setDatabaseEnabled(true);
-                  s.setAllowFileAccess(true);
-                  s.setAllowFileAccessFromFileURLs(true);
-                  s.setAllowUniversalAccessFromFileURLs(true);
+                  s.setCacheMode(WebSettings.LOAD_NO_CACHE);
                   s.setMediaPlaybackRequiresUserGesture(false);
                   s.setLoadWithOverviewMode(true);
                   s.setUseWideViewPort(true);
 
-                  webView.addJavascriptInterface(new AndroidDownloadBridge(), "AndroidDownloader");
+                  webView.clearCache(true);
+                  webView.addJavascriptInterface(new AndroidDownloader(), "AndroidDownloader");
                   webView.setWebChromeClient(new WebChromeClient());
                   webView.setWebViewClient(new WebViewClient() {
                       @Override
                       public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                           Uri uri = request.getUrl();
-                          if (uri.toString().startsWith("file:///android_asset/")) return false;
+                          String url = uri.toString();
+                          if (url.startsWith(LIVE_URL)) {
+                              return false;
+                          }
                           try {
                               startActivity(new Intent(Intent.ACTION_VIEW, uri));
                               return true;
@@ -230,7 +192,7 @@ jobs:
                       }
                   });
 
-                  webView.loadUrl("file:///android_asset/index.html");
+                  webView.loadUrl(LIVE_URL + "?v=" + System.currentTimeMillis());
               }
 
               @Override
@@ -241,18 +203,45 @@ jobs:
                       super.onBackPressed();
                   }
               }
+
+              private class AndroidDownloader {
+                  @JavascriptInterface
+                  public void saveBase64File(String fileName, String mimeType, String base64Data) {
+                      try {
+                          byte[] bytes = Base64.decode(base64Data, Base64.DEFAULT);
+                          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                              ContentValues cv = new ContentValues();
+                              cv.put(MediaStore.Downloads.DISPLAY_NAME, fileName);
+                              cv.put(MediaStore.Downloads.MIME_TYPE, mimeType);
+                              cv.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+                              Uri uri = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
+                              if (uri != null) {
+                                  try (OutputStream os = getContentResolver().openOutputStream(uri)) {
+                                      if (os != null) os.write(bytes);
+                                  }
+                              }
+                          } else {
+                              File dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+                              File file = new File(dir, fileName);
+                              try (FileOutputStream fos = new FileOutputStream(file)) {
+                                  fos.write(bytes);
+                              }
+                          }
+                          runOnUiThread(() -> Toast.makeText(MainActivity.this, "تم حفظ الملف في Downloads: " + fileName, Toast.LENGTH_LONG).show());
+                      } catch (Exception e) {
+                          runOnUiThread(() -> Toast.makeText(MainActivity.this, "تعذر حفظ الملف: " + e.getMessage(), Toast.LENGTH_LONG).show());
+                      }
+                  }
+              }
           }
-          """)
-          PYEOF
+          EOF
 
       - name: Build Android APK
-        run: gradle assembleRelease --no-daemon
-
-      - name: Rename APK
-        run: cp app/build/outputs/apk/release/app-release.apk ZEWEL-STATION.apk
+        working-directory: android_app
+        run: gradle assembleDebug --no-daemon
 
       - name: Upload ZEWEL-STATION.apk
         uses: actions/upload-artifact@v4
         with:
           name: ZEWEL-STATION-APK
-          path: ZEWEL-STATION.apk
+          path: android_app/app/build/outputs/apk/debug/app-debug.apk
