@@ -2322,8 +2322,8 @@
           <option value="billiard">🎱 ترابيزة بلياردو</option>
         </select>
         <input class="input" id="devNewRoom" placeholder="المكان (مثال: صالة PS5)" value="صالة PS5" />
-        <input class="input" id="devNewSingle" type="number" min="1" placeholder="سعر الفردي" value="50" />
-        <input class="input" id="devNewMulti" type="number" min="1" placeholder="سعر المالتي" value="75" />
+        <input class="input" id="devNewSingle" type="number" min="1" placeholder="سعر الزوجي" value="50" />
+        <input class="input" id="devNewMulti" type="number" min="1" placeholder="سعر المالتي" value="70" />
       </div>
       <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:12px;">
         <button class="btn btn-primary btn-sm" id="btnDevAddDevice" type="button">+ إضافة الجهاز</button>
@@ -2342,7 +2342,7 @@
           <option value="vip">كل غرف VIP</option>
           <option value="billiard">كل ترابيزات البلياردو 🎱</option>
         </select>
-        <input class="input" id="bulkSingle" type="number" min="1" placeholder="سعر الفردي الجديد" style="max-width:160px;" />
+        <input class="input" id="bulkSingle" type="number" min="1" placeholder="سعر الزوجي الجديد" style="max-width:160px;" />
         <input class="input" id="bulkMulti" type="number" min="1" placeholder="سعر المالتي الجديد" style="max-width:160px;" />
         <button class="btn btn-success btn-sm" id="btnBulkRateApply" type="button">تطبيق على الكل</button>
       </div>
@@ -3147,8 +3147,8 @@
       <div class="form-group">
         <label class="form-label" for="startMode">نظام اللعب</label>
         <select class="select" id="startMode">
-          <option value="single">فردي (Single)</option>
-          <option value="multi">زوجي / مالتي (Multi)</option>
+          <option value="single">زوجي</option>
+          <option value="multi">مالتي (Multi)</option>
         </select>
       </div>
       <div class="form-group full">
@@ -3314,8 +3314,8 @@
       <div class="form-group">
         <label class="form-label" for="bookMode">النظام</label>
         <select class="select" id="bookMode">
-          <option value="single">فردي (Single)</option>
-          <option value="multi">زوجي / مالتي (Multi)</option>
+          <option value="single">زوجي</option>
+          <option value="multi">مالتي (Multi)</option>
         </select>
       </div>
       <div class="form-group">
@@ -3436,6 +3436,13 @@
     <div class="modal-head">
       <div class="modal-title" id="extendTitle">⏱️ مدّ وقت الجلسة</div>
       <button class="btn btn-sm" data-close="modalExtend" type="button">✕</button>
+    </div>
+    <div class="form-group" id="extendModeGroup" style="margin-bottom:14px;">
+      <label class="form-label" for="extendModeSelect">نظام اللعب للوقت الإضافي</label>
+      <select class="select" id="extendModeSelect">
+        <option value="single">زوجي</option>
+        <option value="multi">مالتي (Multi)</option>
+      </select>
     </div>
     <div style="display:flex; flex-wrap:wrap; gap:8px; justify-content:center;">
       <button class="btn btn-primary" data-ext="30" type="button">+ 30 دقيقة</button>
@@ -4821,13 +4828,79 @@
     }
   }
 
+  let fbEventSources = [];
+  let fbInstantPullTimer = null;
+  let fbStreamReconnectTimer = null;
+
+  function stopFirebaseStreams() {
+    fbEventSources.forEach(es => { try { es.close(); } catch (e) {} });
+    fbEventSources = [];
+    if (fbInstantPullTimer) { clearTimeout(fbInstantPullTimer); fbInstantPullTimer = null; }
+    if (fbStreamReconnectTimer) { clearTimeout(fbStreamReconnectTimer); fbStreamReconnectTimer = null; }
+  }
+
+  function scheduleInstantPull() {
+    if (fbInstantPullTimer) clearTimeout(fbInstantPullTimer);
+    fbInstantPullTimer = setTimeout(() => {
+      fbInstantPullTimer = null;
+      pullStateFromFirebase(false, false);
+    }, 100);
+  }
+
+  async function startFirebaseRealtimeStreams() {
+    stopFirebaseStreams();
+    if (typeof EventSource === 'undefined') return;
+    const base = getFirebaseBaseUrl();
+    if (!base) return;
+    const apiKey = (state && state.config && state.config.firebaseApiKey || '').trim();
+    let authSuffix = '';
+    if (apiKey) {
+      const token = await ensureFirebaseAuthToken();
+      if (!token) return;
+      authSuffix = `?auth=${encodeURIComponent(token)}`;
+    }
+    const watchNodes = [
+      'zewel_station/public_state/updatedAt',
+      'zewel_station/bookings/updatedAt',
+      'zewel_station/cafe_orders/updatedAt',
+      'zewel_station/rental/updatedAt'
+    ];
+    watchNodes.forEach(nodePath => {
+      try {
+        const es = new EventSource(`${base}/${nodePath}.json${authSuffix}`);
+        es.addEventListener('put', (ev) => {
+          try {
+            const payload = JSON.parse(ev.data || '{}');
+            const remoteTs = Number(payload && payload.data || 0);
+            if (remoteTs > Number(state.updatedAt || 0)) {
+              scheduleInstantPull();
+            }
+          } catch (e) {}
+        });
+        es.addEventListener('auth_revoked', () => {
+          fbTokenExpiry = 0;
+          if (!fbStreamReconnectTimer) {
+            fbStreamReconnectTimer = setTimeout(() => {
+              fbStreamReconnectTimer = null;
+              startFirebaseRealtimeStreams();
+            }, 1500);
+          }
+        });
+        fbEventSources.push(es);
+      } catch (e) {}
+    });
+  }
+
   function startFirebasePolling() {
     if (fbPollHandle) clearInterval(fbPollHandle);
     fbPollHandle = null;
+    stopFirebaseStreams();
     updateSyncBadges();
     if (getFirebaseEndpoint()) {
       pullStateFromFirebase(false, false);
-      fbPollHandle = setInterval(() => pullStateFromFirebase(false, false), 3000);
+      startFirebaseRealtimeStreams();
+      // Safety fallback poll every 8s in case a network interrupts SSE streaming
+      fbPollHandle = setInterval(() => pullStateFromFirebase(false, false), 8000);
     }
   }
 
@@ -5153,8 +5226,21 @@
 
   function calcPlayCost(dev, session, now = Date.now()) {
     const rate = session.mode === 'multi' ? dev.multiRate : dev.singleRate;
+    if (session.segmentStartTs) {
+      const segPaused = Math.max(0, (session.totalPausedMs || 0) - (session.segmentPausedMsBase || 0));
+      const curEnd = session.paused && session.pausedAt ? session.pausedAt : now;
+      const segMs = Math.max(0, curEnd - session.segmentStartTs - segPaused);
+      const segMins = Math.ceil(segMs / 60000);
+      const remPlanned = Math.max(0, (session.plannedMins || 0) - (session.lockedMins || 0));
+      let segCost;
+      if (!session.isOpen && remPlanned > 0 && segMins >= remPlanned - 1 && segMins <= remPlanned + 5) {
+        segCost = Math.round((remPlanned / 60) * rate);
+      } else {
+        segCost = Math.round((segMins / 60) * rate);
+      }
+      return (Number(session.lockedPlayCost) || 0) + segCost;
+    }
     const elapsedMins = Math.ceil(getElapsedMs(session, now) / 60000);
-    // For fixed bookings, charge the elapsed mins (rounded up to nearest 5 EGP) or minimum 15 mins
     const billMins = Math.max(1, elapsedMins);
     if (!session.isOpen && session.plannedMins > 0 && elapsedMins >= session.plannedMins - 1 && elapsedMins <= session.plannedMins + 5) {
       return Math.round((session.plannedMins / 60) * rate);
@@ -5314,7 +5400,7 @@
         metaHtml = `
           <div class="device-meta">
             <div class="meta-row"><span>الزبون:</span><strong>${escHtml(s.customer || 'زبون')}</strong></div>
-            ${dev.type === 'billiard' ? '' : `<div class="meta-row"><span>النظام:</span><strong>${s.mode === 'multi' ? 'زوجي / مالتي' : 'فردي'}</strong></div>`}
+            ${dev.type === 'billiard' ? '' : `<div class="meta-row"><span>النظام:</span><strong>${s.mode === 'multi' ? 'مالتي' : 'زوجي'}</strong></div>`}
             <div class="meta-row"><span>الحساب لحد دلوقتي:</span><strong style="color:var(--green)">${fmtMoney(totalSoFar)}</strong></div>
           </div>`;
 
@@ -5335,7 +5421,7 @@
           <div class="device-meta">
             ${dev.type === 'billiard'
               ? `<div class="meta-row"><span>سعر الساعة:</span><strong>${fmtMoney(dev.singleRate)}</strong></div>`
-              : `<div class="meta-row"><span>فردي / ساعة:</span><strong>${fmtMoney(dev.singleRate)}</strong></div>
+              : `<div class="meta-row"><span>زوجي / ساعة:</span><strong>${fmtMoney(dev.singleRate)}</strong></div>
                  <div class="meta-row"><span>مالتي / ساعة:</span><strong>${fmtMoney(dev.multiRate)}</strong></div>`}
           </div>`;
         actionsHtml = `
@@ -5344,14 +5430,14 @@
       } else {
         timerHtml = `
           <div class="timer-box">
-            <div class="timer-digits" style="color:var(--green); font-size:1.15rem;">جاهز للتأجير</div>
+            <div class="timer-digits" style="color:var(--green); font-size:1.15rem;">متاح</div>
             <div class="timer-sub">${escHtml(dev.room)}</div>
           </div>`;
         metaHtml = `
           <div class="device-meta">
             ${dev.type === 'billiard'
               ? `<div class="meta-row"><span>سعر الساعة:</span><strong>${fmtMoney(dev.singleRate)}</strong></div>`
-              : `<div class="meta-row"><span>فردي / ساعة:</span><strong>${fmtMoney(dev.singleRate)}</strong></div>
+              : `<div class="meta-row"><span>زوجي / ساعة:</span><strong>${fmtMoney(dev.singleRate)}</strong></div>
                  <div class="meta-row"><span>مالتي / ساعة:</span><strong>${fmtMoney(dev.multiRate)}</strong></div>`}
           </div>`;
         actionsHtml = `
@@ -5494,7 +5580,7 @@
                 <td>${(b.isOpen || Number(b.durationMins) === 0) ? `من ${fmtTime12(b.startTime)} (مفتوح ∞)` : `${fmtTime12(b.startTime)} ← ${fmtTime12(endT)}`}</td>
                 <td>${fmtHoursText(b.durationMins)}</td>
                 <td>${escHtml(b.customer)}</td>
-                <td>${b.mode === 'multi' ? 'مالتي' : 'فردي'}</td>
+                <td>${b.mode === 'multi' ? 'مالتي' : 'زوجي'}</td>
                 <td>${paymentCellHtml(b)}</td>
                 <td style="color:var(--muted); font-size:0.78rem;">${escHtml(b.phone || '-')} ${b.notes ? `• ${escHtml(b.notes)}` : ''}</td>
                 <td>
@@ -6685,7 +6771,7 @@
               <td>${escHtml(r.customer)}</td>
               <td>${escHtml(r.startTime)} ← ${escHtml(r.endTime)}</td>
               <td>${fmtHoursText(r.durationMins)}</td>
-              <td>${r.mode === 'multi' ? 'مالتي' : 'فردي'}</td>
+              <td>${r.mode === 'multi' ? 'مالتي' : 'زوجي'}</td>
               <td>${fmtMoney(r.playCost)}</td>
               <td>${fmtMoney(r.ordersCost)}</td>
               <td style="color:var(--green); font-weight:800;">${fmtMoney(r.total)}</td>
@@ -6720,7 +6806,7 @@
         </div>` : `
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px;">
           <div>
-            <div style="font-size:0.7rem; color:var(--muted);">فردي / ساعة</div>
+            <div style="font-size:0.7rem; color:var(--muted);">زوجي / ساعة</div>
             <input class="input" type="number" min="1" style="padding:6px 8px; font-size:0.8rem;" data-field="singleRate" value="${d.singleRate}" />
           </div>
           <div>
@@ -7555,7 +7641,7 @@
             <div class="device-meta" style="min-height:36px;">
               ${dev.type === 'billiard'
                 ? `<div class="meta-row"><span>سعر الساعة:</span><strong>${fmtMoney(dev.singleRate)}</strong></div>`
-                : `<div class="meta-row"><span>فردي / ساعة:</span><strong>${fmtMoney(dev.singleRate)}</strong></div>
+                : `<div class="meta-row"><span>زوجي / ساعة:</span><strong>${fmtMoney(dev.singleRate)}</strong></div>
                    <div class="meta-row"><span>مالتي / ساعة:</span><strong>${fmtMoney(dev.multiRate)}</strong></div>`}
             </div>
             <div class="device-actions">
@@ -7637,7 +7723,7 @@
                 <td><strong>${escHtml(dev ? dev.name : `#${b.deviceId}`)}</strong></td>
                 <td>${(b.isOpen || Number(b.durationMins) === 0) ? `من ${fmtTime12(b.startTime)} (مفتوح ∞)` : `${fmtTime12(b.startTime)} ← ${fmtTime12(endT)}`}</td>
                 <td>${fmtHoursText(b.durationMins)}</td>
-                <td>${b.mode === 'multi' ? 'مالتي' : 'فردي'}</td>
+                <td>${b.mode === 'multi' ? 'مالتي' : 'زوجي'}</td>
                 <td>${paymentCellHtml(b)}</td>
                 <td style="color:var(--muted);">${escHtml(b.notes || '—')}</td>
                 <td>${(!b.paymentMethod || b.paymentMethod === 'cash')
@@ -7662,7 +7748,7 @@
               <td><strong>${escHtml(r.deviceName)}</strong></td>
               <td>${escHtml(r.startTime)} ← ${escHtml(r.endTime)}</td>
               <td>${fmtHoursText(r.durationMins)}</td>
-              <td>${r.mode === 'multi' ? 'مالتي' : 'فردي'}</td>
+              <td>${r.mode === 'multi' ? 'مالتي' : 'زوجي'}</td>
               <td style="color:var(--green);font-weight:800;">${fmtMoney(r.total)}</td>
             </tr>`).join('')}
           </tbody>
@@ -7712,7 +7798,7 @@
       dWrap.innerHTML = `
       <table class="data-table">
         <thead>
-          <tr><th>#</th><th>الاسم</th><th>النوع</th><th>المكان</th><th>فردي (ج.م)</th><th>مالتي (ج.م)</th><th>الحالة</th><th>إجراء</th></tr>
+          <tr><th>#</th><th>الاسم</th><th>النوع</th><th>المكان</th><th>زوجي (ج.م)</th><th>مالتي (ج.م)</th><th>الحالة</th><th>إجراء</th></tr>
         </thead>
         <tbody>
           ${state.devices.map(d => `
@@ -8304,7 +8390,7 @@
     document.getElementById('checkoutTitle').textContent = `🧾 فاتورة ${dev.name}`;
     document.getElementById('checkoutReceipt').innerHTML = `
       <div class="receipt-line"><span>الزبون:</span><strong>${escHtml(s.customer || 'زبون')}</strong></div>
-      <div class="receipt-line"><span>${dev.type === 'billiard' ? 'الترابيزة:' : 'الجهاز / النظام:'}</span><strong>${escHtml(dev.name)}${dev.type === 'billiard' ? '' : ` (${s.mode === 'multi' ? 'مالتي' : 'فردي'})`}</strong></div>
+      <div class="receipt-line"><span>${dev.type === 'billiard' ? 'الترابيزة:' : 'الجهاز / النظام:'}</span><strong>${escHtml(dev.name)}${dev.type === 'billiard' ? '' : ` (${s.mode === 'multi' ? 'مالتي' : 'زوجي'})`}</strong></div>
       <div class="receipt-line"><span>البداية ← النهاية:</span><strong>${fmtTime(s.startTs)} ← ${fmtTime(now)}</strong></div>
       <div class="receipt-line"><span>المدة الفعلية:</span><strong>${fmtHoursText(elapsedMins)}</strong></div>
       <div class="receipt-line"><span>تكلفة اللعب:</span><strong>${fmtMoney(playCost)}</strong></div>
@@ -8441,7 +8527,7 @@
     const paidInput = document.getElementById('bookPaidAmount');
     if (isOpen) {
       document.getElementById('bookPricePreview').textContent = `${fmtMoney(rate)} / ساعة`;
-      document.getElementById('bookRateHint').textContent = `وقت مفتوح ∞ (${mode === 'multi' ? 'مالتي' : 'فردي'}) • أقل عربون 50 ج.م`;
+      document.getElementById('bookRateHint').textContent = `وقت مفتوح ∞ (${mode === 'multi' ? 'مالتي' : 'زوجي'}) • أقل عربون 50 ج.م`;
       paidInput.readOnly = false;
       paidInput.style.opacity = '1';
       paidInput.min = '50';
@@ -8450,7 +8536,7 @@
       }
     } else {
       document.getElementById('bookPricePreview').textContent = fmtMoney(total);
-      document.getElementById('bookRateHint').textContent = `${fmtHoursText(dur)} × ${fmtMoney(rate)}/س (${mode === 'multi' ? 'مالتي' : 'فردي'})`;
+      document.getElementById('bookRateHint').textContent = `${fmtHoursText(dur)} × ${fmtMoney(rate)}/س (${mode === 'multi' ? 'مالتي' : 'زوجي'})`;
       paidInput.min = '1';
       if (bookPayMethod === 'cash') {
         paidInput.value = 0;
@@ -8646,6 +8732,10 @@
       else if (act === 'extend') {
         extendDeviceId = id;
         document.getElementById('extendTitle').textContent = `⏱️ مدّ وقت ${dev.name}`;
+        const extModeGrp = document.getElementById('extendModeGroup');
+        const extModeSel = document.getElementById('extendModeSelect');
+        if (extModeGrp) extModeGrp.classList.toggle('hidden', dev.type === 'billiard');
+        if (extModeSel) extModeSel.value = dev.session.mode || 'single';
         openModal('modalExtend');
       } else if (act === 'pause' && dev.session) {
         if (!dev.session.paused) {
@@ -8689,14 +8779,25 @@
       const dev = state.devices.find(d => d.id === extendDeviceId);
       if (dev && dev.session) {
         const val = extBtn.dataset.ext;
+        const extModeSel = document.getElementById('extendModeSelect');
+        const chosenMode = dev.type === 'billiard' ? 'single' : ((extModeSel && extModeSel.value) || dev.session.mode || 'single');
+        const nowTs = Date.now();
+        if (dev.type !== 'billiard' && chosenMode !== dev.session.mode) {
+          dev.session.lockedPlayCost = calcPlayCost(dev, dev.session, nowTs);
+          dev.session.lockedMins = Math.ceil(getElapsedMs(dev.session, nowTs) / 60000);
+          dev.session.segmentStartTs = nowTs;
+          dev.session.segmentPausedMsBase = dev.session.totalPausedMs || 0;
+          dev.session.mode = chosenMode;
+        }
+        const modeTxt = dev.type === 'billiard' ? '' : ` (${chosenMode === 'multi' ? 'مالتي' : 'زوجي'})`;
         if (val === 'open') {
           dev.session.isOpen = true;
           dev.session.plannedMins = 0;
-          toast(`تم تحويل ${dev.name} لوقت مفتوح ∞`);
+          toast(`تم تحويل ${dev.name} لوقت مفتوح ∞${modeTxt}`);
         } else {
           const addMins = Number(val);
           if (dev.session.isOpen) {
-            const elapsedMins = Math.ceil(getElapsedMs(dev.session) / 60000);
+            const elapsedMins = Math.ceil(getElapsedMs(dev.session, nowTs) / 60000);
             dev.session.isOpen = false;
             dev.session.plannedMins = elapsedMins + addMins;
           } else {
@@ -8704,7 +8805,7 @@
           }
           alertedDevices.delete(dev.id);
           silencedAlarms.delete(dev.id);
-          toast(`تمت زيادة ${fmtHoursText(addMins)} على ${dev.name}`);
+          toast(`تمت زيادة ${fmtHoursText(addMins)} على ${dev.name}${modeTxt}`);
         }
         saveState(); renderDevices(); closeModal('modalExtend');
       }
@@ -9125,7 +9226,7 @@
     const headers = ['التاريخ','الجهاز','الزبون','النظام','من','إلى','المدة (دقيقة)','اللعب','الطلبات','الإجمالي','الموظف'];
     const lines = [headers.join(',')];
     state.history.forEach(r => {
-      lines.push([r.date, r.deviceName, r.customer, r.mode === 'multi' ? 'مالتي' : 'فردي', r.startTime, r.endTime, r.durationMins, r.playCost, r.ordersCost, r.total, r.handledBy || '—'].map(v => `"${String(v).replace(/"/g,'""')}"`).join(','));
+      lines.push([r.date, r.deviceName, r.customer, r.mode === 'multi' ? 'مالتي' : 'زوجي', r.startTime, r.endTime, r.durationMins, r.playCost, r.ordersCost, r.total, r.handledBy || '—'].map(v => `"${String(v).replace(/"/g,'""')}"`).join(','));
     });
     triggerUniversalDownload(`playstation_revenue_${todayStr(0)}.csv`, 'text/csv;charset=utf-8', '\uFEFF' + lines.join('\n'));
     toast('تم تصدير ملف CSV');
@@ -9578,7 +9679,7 @@
     const t = document.getElementById('bulkType').value;
     const sr = Number(document.getElementById('bulkSingle').value);
     const mr = Number(document.getElementById('bulkMulti').value);
-    if (!sr && !mr) { toast('اكتب سعر الفردي أو المالتي الأول', true); return; }
+    if (!sr && !mr) { toast('اكتب سعر الزوجي أو المالتي الأول', true); return; }
     let count = 0;
     state.devices.forEach(d => {
       if (d.type === t) {
@@ -9768,6 +9869,40 @@
     applyThemeAndConfig();
     renderDevApp();
     toast('🔄 تمت إعادة ضبط المصنع بالكامل');
+  });
+
+
+  const DEFAULT_RATES_BY_TYPE = {
+    ps5: { single: 50, multi: 70 },
+    ps4: { single: 30, multi: 40 },
+    vip: { single: 80, multi: 110 },
+    billiard: { single: 60, multi: 60 }
+  };
+  document.addEventListener('change', (e) => {
+    const t = e.target;
+    if (!t || t.tagName !== 'SELECT') return;
+    const rates = DEFAULT_RATES_BY_TYPE[t.value];
+    if (!rates) return;
+    if (t.id === 'devNewType') {
+      const sEl = document.getElementById('devNewSingle');
+      const mEl = document.getElementById('devNewMulti');
+      if (sEl) sEl.value = rates.single;
+      if (mEl) { mEl.value = rates.multi; mEl.disabled = (t.value === 'billiard'); }
+    } else if (t.matches('#devDevicesTableWrap select[data-dev-edit="type"]')) {
+      const row = t.closest('tr[data-dev-row]');
+      if (!row) return;
+      const sEl = row.querySelector('[data-dev-edit="singleRate"]');
+      const mEl = row.querySelector('[data-dev-edit="multiRate"]');
+      if (sEl) sEl.value = rates.single;
+      if (mEl) { mEl.value = rates.multi; mEl.disabled = (t.value === 'billiard'); }
+    } else if (t.matches('#settingsDevicesGrid select[data-field="type"]')) {
+      const card = t.closest('[data-sdev]');
+      if (!card) return;
+      const sEl = card.querySelector('[data-field="singleRate"]');
+      const mEl = card.querySelector('[data-field="multiRate"]');
+      if (sEl) sEl.value = rates.single;
+      if (mEl) { mEl.value = rates.multi; mEl.disabled = (t.value === 'billiard'); }
+    }
   });
 
   // Delegated clicks & changes inside Dev App
