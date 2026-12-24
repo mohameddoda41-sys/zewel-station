@@ -2350,7 +2350,8 @@
 
     <div class="panel">
       <div class="panel-header">
-        <div class="panel-title">📋 كل الأجهزة الحالية</div>
+        <div class="panel-title">📋 كل الأجهزة الحالية (تعديل الأسماء والأسعار مباشرة)</div>
+        <button class="btn btn-success btn-sm" id="btnDevSaveAllDevices" type="button">💾 حفظ كل التعديلات</button>
       </div>
       <div class="table-wrap" id="devDevicesTableWrap"></div>
     </div>
@@ -3961,6 +3962,7 @@
       siteMaintenance: false,
       instapayUrl: 'https://ipn.eg/S/mohamed_doda3/instapay/7oFGI7',
       vfcashUrl: 'http://vf.eg/vfcash?id=mt&qrId=QJ0KSO',
+      devicesRenamedABCv2: true,
       theme: {
         psBlue: '#0070d1',
         psCyan: '#00d2ff',
@@ -4083,6 +4085,11 @@
       }
       state.config.billiardsSingleMigrated = true;
     }
+    if (!state.config.devicesRenamedABCv2 && Array.isArray(state.devices)) {
+      const billiardDevs = state.devices.filter(d => d.type === 'billiard');
+      state.devices = [...buildDefaultPsDevices(), ...billiardDevs];
+      state.config.devicesRenamedABCv2 = true;
+    }
     if (!state.config.instapayUrl) state.config.instapayUrl = 'https://ipn.eg/S/mohamed_doda3/instapay/7oFGI7';
     if (!state.config.vfcashUrl || state.config.vfcashUrl === 'http://vf.eg/vfcash?id=mt&qrId=peVLFq') state.config.vfcashUrl = 'http://vf.eg/vfcash?id=mt&qrId=QJ0KSO';
     if (state.config.drinksPageEnabled === undefined) state.config.drinksPageEnabled = true;
@@ -4201,30 +4208,22 @@
     return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   }
 
+  function buildDefaultPsDevices() {
+    const ps5A = ['A1', 'A2', 'A3'].map((name, idx) => ({
+      id: idx + 1, name, type: 'ps5', room: 'صالة A', singleRate: 50, multiRate: 70, maintenance: false, session: null
+    }));
+    const ps5B = ['B1', 'B2', 'B3', 'B4', 'B5', 'B6'].map((name, idx) => ({
+      id: idx + 4, name, type: 'ps5', room: 'صالة B', singleRate: 50, multiRate: 70, maintenance: false, session: null
+    }));
+    const ps4C = ['C1', 'C2', 'C3', 'C4', 'C5', 'C6'].map((name, idx) => ({
+      id: idx + 10, name, type: 'ps4', room: 'صالة C', singleRate: 30, multiRate: 40, maintenance: false, session: null
+    }));
+    return [...ps5A, ...ps5B, ...ps4C];
+  }
+
   function createDefaultState() {
     const now = Date.now();
-    const devices = [];
-    for (let i = 1; i <= 15; i++) {
-      let type = 'ps4';
-      let room = 'صالة';
-      let singleRate = 30;
-      let multiRate = 45;
-      if (i <= 6) {
-        type = 'ps5'; room = 'صالة PS5'; singleRate = 50; multiRate = 75;
-      } else if (i <= 9) {
-        type = 'vip'; room = 'غرفة VIP'; singleRate = 80; multiRate = 110;
-      }
-      devices.push({
-        id: i,
-        name: `جهاز ${i}`,
-        type,
-        room,
-        singleRate,
-        multiRate,
-        maintenance: false,
-        session: null
-      });
-    }
+    const devices = buildDefaultPsDevices();
     devices.push({
       id: 16,
       name: 'ترابيزة بلياردو',
@@ -4322,6 +4321,9 @@
   }
 
   let fbSyncInFlight = false;
+  let fbPushInFlight = false;
+  let fbPushPending = false;
+  let fbLastPushTs = 0;
   let fbConnected = false;
   let fbPollHandle = null;
   const FB_AUTH_STORE_KEY = 'ps_lounge_fb_auth_v2';
@@ -4579,12 +4581,20 @@
 
   async function pushStateToFirebase(showToast = false) {
     if (!getFirebaseBaseUrl()) return false;
+    if (fbPushInFlight) {
+      fbPushPending = true;
+      return true;
+    }
+    fbPushInFlight = true;
+    fbPushPending = false;
     try {
       const role = currentUser ? currentUser.role : null;
-      const ts = nowServerMs();
+      const ts = Math.max(nowServerMs(), Number(state.updatedAt || 0) + 1);
       state.updatedAt = ts;
+      fbLastPushTs = Date.now();
 
       const ops = [];
+      let pubOpIdx = -1;
 
       // 1. Bookings & Café Orders (writable by all signed-in roles)
       ops.push(fbFetchNode('zewel_station/bookings', 'PUT', { items: state.bookings || [], updatedAt: ts }));
@@ -4594,9 +4604,11 @@
       if (role === 'developer' || role === 'admin' || role === 'staff') {
         const publicConfig = Object.assign({}, state.config);
         delete publicConfig.rental;
+        pubOpIdx = ops.length;
         ops.push(fbFetchNode('zewel_station/public_state', 'PUT', {
           loungeName: state.loungeName,
           devices: state.devices || [],
+          snacks: state.snacks || [],
           drinksMenu: state.drinksMenu || [],
           config: publicConfig,
           updatedAt: ts
@@ -4635,9 +4647,17 @@
       }
 
       const results = await Promise.all(ops);
+      if (pubOpIdx >= 0 && results[pubOpIdx] && !results[pubOpIdx].ok) {
+        const st = results[pubOpIdx].status;
+        if (st === 401 || st === 403) {
+          toast('⚠️ السيرفر رفض حفظ تعديل الأجهزة لهذا الحساب — راجع قواعد Firebase أو ارفع من حساب المطور', true);
+          return false;
+        }
+      }
       const anyOk = results.some(r => r.ok);
       if (!anyOk) throw new Error('PERMISSION_OR_NETWORK');
 
+      fbLastPushTs = Date.now();
       fbConnected = true;
       updateSyncBadges(null, true);
       if (showToast) toast('⬆️ تم رفع البيانات بأمان إلى Firebase بنجاح');
@@ -4647,11 +4667,18 @@
       updateSyncBadges('❌ تعذر الاتصال أو الصلاحيات في Firebase', false);
       if (showToast) toast('❌ فشل الرفع — تأكد من تفعيل Email/Password وتطبيق قواعد Firebase', true);
       return false;
+    } finally {
+      fbPushInFlight = false;
+      if (fbPushPending) {
+        fbPushPending = false;
+        setTimeout(() => pushStateToFirebase(false), 150);
+      }
     }
   }
 
   async function pullStateFromFirebase(force = false, showToast = false) {
-    if (!getFirebaseBaseUrl() || fbSyncInFlight) return false;
+    if (!getFirebaseBaseUrl() || fbSyncInFlight || fbPushInFlight) return false;
+    if (!force && (Date.now() - fbLastPushTs) < 2000) return false;
     fbSyncInFlight = true;
     try {
       const role = currentUser ? currentUser.role : null;
@@ -4723,18 +4750,23 @@
         const savedFbEnabled = state.config.firebaseEnabled;
         const savedFbKey = state.config.firebaseApiKey;
 
+        const pubTs = Number(pub && pub.updatedAt || 0);
+        const pubHasV2Devices = Boolean(pub && pub.config && pub.config.devicesRenamedABCv2);
+        const pubIsNewer = force || pubTs > localTs;
+        const acceptPubDevices = pubIsNewer && pubHasV2Devices;
         const merged = {
-          loungeName: pub.loungeName || state.loungeName,
-          devices: toCleanArray(pub.devices, state.devices),
-          drinksMenu: toCleanArray(pub.drinksMenu, state.drinksMenu),
+          loungeName: pubIsNewer ? (pub.loungeName || state.loungeName) : state.loungeName,
+          devices: acceptPubDevices ? toCleanArray(pub.devices, state.devices) : state.devices,
+          snacks: (pubIsNewer && pub.snacks) ? toCleanArray(pub.snacks, state.snacks) : state.snacks,
+          drinksMenu: pubIsNewer ? toCleanArray(pub.drinksMenu, state.drinksMenu) : state.drinksMenu,
           bookings: (bkRes && bkRes.ok && bkRes.data) ? toCleanArray(bkRes.data.items, []) : state.bookings,
           cafeOrders: (cafeRes && cafeRes.ok && cafeRes.data) ? toCleanArray(cafeRes.data.items, []) : state.cafeOrders,
           history: (revRes && revRes.ok && revRes.data) ? toCleanArray(revRes.data.history, []) : state.history,
           ledger: (revRes && revRes.ok && revRes.data) ? toCleanArray(revRes.data.ledger, []) : state.ledger,
           closedDays: (revRes && revRes.ok && revRes.data) ? toCleanArray(revRes.data.closedDays, []) : state.closedDays,
           users: (usrRes && usrRes.ok && usrRes.data) ? toCleanArray(usrRes.data.users, state.users) : state.users,
-          config: Object.assign({}, state.config, pub.config || {}),
-          updatedAt: remoteMaxTs
+          config: pubIsNewer ? Object.assign({}, state.config, pub.config || {}) : state.config,
+          updatedAt: Math.max(remoteMaxTs, localTs)
         };
 
         if (rentRes && rentRes.ok && rentRes.data && rentRes.data.rental) {
@@ -4800,7 +4832,7 @@
   }
 
   function saveState(skipCloud = false) {
-    state.updatedAt = Date.now();
+    state.updatedAt = Math.max(nowServerMs(), Number(state.updatedAt || 0) + 1);
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     } catch (e) {}
@@ -6665,7 +6697,8 @@
 
   function renderSettings() {
     const dg = document.getElementById('settingsDevicesGrid');
-    dg.innerHTML = state.devices.map(d => `
+    const isEditingSettingsDevs = dg && document.activeElement && dg.contains(document.activeElement);
+    if (!isEditingSettingsDevs) dg.innerHTML = state.devices.map(d => `
       <div class="settings-dev" data-sdev="${d.id}">
         <div style="display:flex; justify-content:space-between; align-items:center;">
           <strong>#${d.id}</strong>
@@ -7672,29 +7705,40 @@
     document.getElementById('flagDrinksPage').checked = state.config.drinksPageEnabled !== false;
     renderSettings();
 
-    // Devices Table
+    // Devices Table (inline editable names, types, rooms & prices)
     const dWrap = document.getElementById('devDevicesTableWrap');
-    dWrap.innerHTML = `
+    const isEditingDevTable = document.activeElement && dWrap.contains(document.activeElement);
+    if (!isEditingDevTable) {
+      dWrap.innerHTML = `
       <table class="data-table">
         <thead>
-          <tr><th>#</th><th>الاسم</th><th>النوع</th><th>المكان</th><th>فردي</th><th>مالتي</th><th>الحالة</th><th>إجراء</th></tr>
+          <tr><th>#</th><th>الاسم</th><th>النوع</th><th>المكان</th><th>فردي (ج.م)</th><th>مالتي (ج.م)</th><th>الحالة</th><th>إجراء</th></tr>
         </thead>
         <tbody>
           ${state.devices.map(d => `
-            <tr>
+            <tr data-dev-row="${d.id}">
               <td><strong>${d.id}</strong></td>
-              <td>${escHtml(d.name)}</td>
-              <td>${typeBadgeHtml(d)}</td>
-              <td>${escHtml(d.room)}</td>
-              <td>${fmtMoney(d.singleRate)}</td>
-              <td>${d.type === 'billiard' ? '—' : fmtMoney(d.multiRate)}</td>
-              <td>${d.maintenance ? 'صيانة' : d.session ? 'شغال' : 'متاح'}</td>
+              <td><input class="input" data-dev-edit="name" value="${escHtml(d.name)}" style="min-width:92px; padding:6px 8px;" /></td>
               <td>
+                <select class="select" data-dev-edit="type" style="min-width:86px; padding:6px 8px;">
+                  <option value="ps5" ${d.type === 'ps5' ? 'selected' : ''}>PS5</option>
+                  <option value="ps4" ${d.type === 'ps4' ? 'selected' : ''}>PS4</option>
+                  <option value="vip" ${d.type === 'vip' ? 'selected' : ''}>VIP</option>
+                  <option value="billiard" ${d.type === 'billiard' ? 'selected' : ''}>🎱 بلياردو</option>
+                </select>
+              </td>
+              <td><input class="input" data-dev-edit="room" value="${escHtml(d.room)}" style="min-width:95px; padding:6px 8px;" /></td>
+              <td><input class="input" type="number" min="1" data-dev-edit="singleRate" value="${Number(d.singleRate) || 30}" style="width:74px; padding:6px 8px;" /></td>
+              <td><input class="input" type="number" min="1" data-dev-edit="multiRate" value="${Number(d.multiRate) || 40}" ${d.type === 'billiard' ? 'disabled' : ''} style="width:74px; padding:6px 8px;" /></td>
+              <td>${d.maintenance ? 'صيانة' : d.session ? 'شغال' : 'متاح'}</td>
+              <td style="white-space:nowrap;">
+                <button class="btn btn-sm btn-success" data-dev-save-device="${d.id}" type="button">💾 حفظ</button>
                 <button class="btn btn-sm btn-danger" data-dev-del-device="${d.id}" type="button">حذف</button>
               </td>
             </tr>`).join('')}
         </tbody>
       </table>`;
+    }
 
     // Users Table
     renderDevUsersTable();
@@ -9735,6 +9779,48 @@
       dTab.classList.add('active');
       document.getElementById(`dev-view-${dTab.dataset.devTab}`).classList.add('active');
       renderDevApp();
+      return;
+    }
+    const saveDevBtn = e.target.closest('[data-dev-save-device]');
+    if (saveDevBtn) {
+      const id = Number(saveDevBtn.dataset.devSaveDevice);
+      const row = saveDevBtn.closest('tr[data-dev-row]');
+      const dev = state.devices.find(d => d.id === id);
+      if (row && dev) {
+        dev.name = (row.querySelector('[data-dev-edit="name"]').value || '').trim() || dev.name;
+        dev.type = row.querySelector('[data-dev-edit="type"]').value || dev.type;
+        dev.room = (row.querySelector('[data-dev-edit="room"]').value || '').trim() || dev.room;
+        dev.singleRate = Math.max(1, Number(row.querySelector('[data-dev-edit="singleRate"]').value) || dev.singleRate);
+        const mEl = row.querySelector('[data-dev-edit="multiRate"]');
+        dev.multiRate = dev.type === 'billiard' ? dev.singleRate : Math.max(1, Number(mEl && mEl.value) || dev.multiRate);
+        saveState();
+        if (document.activeElement) document.activeElement.blur();
+        renderDevApp();
+        toast(`💾 تم حفظ ${dev.name} (${dev.singleRate} / ${dev.multiRate} ج.م)`);
+      }
+      return;
+    }
+    if (e.target.closest('#btnDevSaveAllDevices')) {
+      const rows = document.querySelectorAll('#devDevicesTableWrap tr[data-dev-row]');
+      let updated = 0;
+      rows.forEach(row => {
+        const id = Number(row.dataset.devRow);
+        const dev = state.devices.find(d => d.id === id);
+        if (!dev) return;
+        dev.name = (row.querySelector('[data-dev-edit="name"]').value || '').trim() || dev.name;
+        dev.type = row.querySelector('[data-dev-edit="type"]').value || dev.type;
+        dev.room = (row.querySelector('[data-dev-edit="room"]').value || '').trim() || dev.room;
+        dev.singleRate = Math.max(1, Number(row.querySelector('[data-dev-edit="singleRate"]').value) || dev.singleRate);
+        const mEl = row.querySelector('[data-dev-edit="multiRate"]');
+        dev.multiRate = dev.type === 'billiard' ? dev.singleRate : Math.max(1, Number(mEl && mEl.value) || dev.multiRate);
+        updated++;
+      });
+      if (updated) {
+        saveState();
+        if (document.activeElement) document.activeElement.blur();
+        renderDevApp();
+        toast(`💾 تم حفظ تعديلات ${updated} جهاز ورفعها للسيرفر`);
+      }
       return;
     }
     const delDev = e.target.closest('[data-dev-del-device]');
