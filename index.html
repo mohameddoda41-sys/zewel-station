@@ -6,7 +6,7 @@
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
 <meta http-equiv="Pragma" content="no-cache" />
 <meta http-equiv="Expires" content="0" />
-<meta name="zewel-build" content="20261226-2035" />
+<meta name="zewel-build" content="20261227-0005" />
 <title>ZEWEL STATION — نظام إدارة وتأجير 15 جهاز</title>
   <meta name="theme-color" content="#070b14" />
   <meta name="application-name" content="ZEWEL STATION" />
@@ -2474,6 +2474,11 @@
       </div>
       <textarea class="json-editor" id="devJsonEditor" spellcheck="false"></textarea>
       <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:12px;">
+        <div style="width:100%; display:flex; gap:8px; flex-wrap:wrap; align-items:center; padding:10px; margin-bottom:8px; border-radius:12px; background:rgba(239,68,68,0.08); border:1px solid rgba(239,68,68,0.3);">
+          <span style="font-size:0.82rem; font-weight:800; color:#fca5a5;">🔒 إغلاق النسخ القديمة (الإصدار الحالي: v3):</span>
+          <input class="input" id="devMinVersionInput" type="number" min="1" value="3" style="width:82px; padding:6px 8px; text-align:center;" />
+          <button class="btn btn-danger btn-sm" id="btnDevSaveMinVersion" type="button">تطبيق وإغلاق الأقدم</button>
+        </div>
         <button class="btn btn-warning btn-sm" id="btnDevClearBookings" type="button">🧹 مسح كل الحجوزات</button>
         <button class="btn btn-warning btn-sm" id="btnDevClearHistory" type="button">🧹 مسح سجل الإيرادات والشيتات</button>
         <button class="btn btn-danger btn-sm" id="btnDevZeroOperations" type="button">🧹 تصفير الفلوس والحجوزات والشيتات</button>
@@ -4010,6 +4015,7 @@
       vfcashUrl: 'http://vf.eg/vfcash?id=mt&qrId=QJ0KSO',
       devicesRenamedABCv2: true,
       devicesA1A3Ps4v3: true,
+      minRequiredVersion: 3,
       theme: {
         psBlue: '#0070d1',
         psCyan: '#00d2ff',
@@ -4573,7 +4579,7 @@
 
   function getFirebaseEndpoint() {
     const base = getFirebaseBaseUrl();
-    return base ? `${base}/zewel_station/public_state.json` : null;
+    return base ? `${base}/zewel_station_v2/public_state.json` : null;
   }
 
   async function fbFetchNode(nodePath, method = 'GET', payload = null) {
@@ -4655,15 +4661,15 @@
       let pubOpIdx = -1;
 
       // 1. Bookings & Café Orders (writable by all signed-in roles)
-      ops.push(fbFetchNode('zewel_station/bookings', 'PUT', { items: state.bookings || [], updatedAt: ts }));
-      ops.push(fbFetchNode('zewel_station/cafe_orders', 'PUT', { items: state.cafeOrders || [], updatedAt: ts }));
+      ops.push(fbFetchNode('zewel_station_v2/bookings', 'PUT', { items: state.bookings || [], updatedAt: ts }));
+      ops.push(fbFetchNode('zewel_station_v2/cafe_orders', 'PUT', { items: state.cafeOrders || [], updatedAt: ts }));
 
       // 2. Public State (devices, menu, public config) & Revenue (Staff, Admin, Developer ONLY)
       if (role === 'developer' || role === 'admin' || role === 'staff') {
         const publicConfig = Object.assign({}, state.config);
         delete publicConfig.rental;
         pubOpIdx = ops.length;
-        ops.push(fbFetchNode('zewel_station/public_state', 'PUT', {
+        ops.push(fbFetchNode('zewel_station_v2/public_state', 'PUT', {
           loungeName: state.loungeName,
           devices: state.devices || [],
           snacks: state.snacks || [],
@@ -4671,7 +4677,7 @@
           config: publicConfig,
           updatedAt: ts
         }));
-        ops.push(fbFetchNode('zewel_station/revenue', 'PUT', {
+        ops.push(fbFetchNode('zewel_station_v2/revenue', 'PUT', {
           history: state.history || [],
           ledger: state.ledger || [],
           closedDays: state.closedDays || [],
@@ -4681,18 +4687,18 @@
 
       // 3. Users table (Admin & Developer ONLY)
       if (role === 'developer' || role === 'admin') {
-        ops.push(fbFetchNode('zewel_station/users_private', 'PUT', {
+        ops.push(fbFetchNode('zewel_station_v2/users_private', 'PUT', {
           users: state.users || [],
           updatedAt: ts
         }));
       } else if (role === 'customer' && fbAuthUid && currentUser) {
         // Customer writes ONLY their own self-profile record
-        ops.push(fbFetchNode(`zewel_station/users_self/${fbAuthUid}`, 'PUT', Object.assign({}, currentUser, { fbUid: fbAuthUid, updatedAt: ts })));
+        ops.push(fbFetchNode(`zewel_station_v2/users_self/${fbAuthUid}`, 'PUT', Object.assign({}, currentUser, { fbUid: fbAuthUid, updatedAt: ts })));
       }
 
       // 4. Rental & Roles map (Developer ONLY!)
       if (role === 'developer') {
-        ops.push(fbFetchNode('zewel_station/rental', 'PUT', {
+        ops.push(fbFetchNode('zewel_station_v2/rental', 'PUT', {
           rental: state.config.rental,
           updatedAt: ts
         }));
@@ -4701,7 +4707,7 @@
           if (u.fbUid) roleMap[u.fbUid] = u.role;
         });
         if (fbAuthUid) roleMap[fbAuthUid] = 'developer';
-        ops.push(fbFetchNode('zewel_station/roles', 'PUT', roleMap));
+        ops.push(fbFetchNode('zewel_station_v2/roles', 'PUT', roleMap));
       }
 
       const results = await Promise.all(ops);
@@ -4740,7 +4746,7 @@
     fbSyncInFlight = true;
     try {
       const role = currentUser ? currentUser.role : null;
-      const pubRes = await fbFetchNode('zewel_station/public_state', 'GET');
+      const pubRes = await fbFetchNode('zewel_station_v2/public_state', 'GET');
 
       // One-time legacy fallback if split nodes haven't been initialized yet
       if (pubRes.ok && !pubRes.data) {
@@ -4765,16 +4771,16 @@
       if (!pubRes.ok) throw new Error(`HTTP ${pubRes.status}`);
 
       const fetches = [
-        fbFetchNode('zewel_station/bookings', 'GET'),
-        fbFetchNode('zewel_station/cafe_orders', 'GET'),
-        fbFetchNode('zewel_station/rental', 'GET')
+        fbFetchNode('zewel_station_v2/bookings', 'GET'),
+        fbFetchNode('zewel_station_v2/cafe_orders', 'GET'),
+        fbFetchNode('zewel_station_v2/rental', 'GET')
       ];
       const canReadRev = (role === 'developer' || role === 'admin' || role === 'staff');
       const canReadUsers = (role === 'developer' || role === 'admin');
-      if (canReadRev) fetches.push(fbFetchNode('zewel_station/revenue', 'GET'));
+      if (canReadRev) fetches.push(fbFetchNode('zewel_station_v2/revenue', 'GET'));
       if (canReadUsers) {
-        fetches.push(fbFetchNode('zewel_station/users_private', 'GET'));
-        fetches.push(fbFetchNode('zewel_station/users_self', 'GET'));
+        fetches.push(fbFetchNode('zewel_station_v2/users_private', 'GET'));
+        fetches.push(fbFetchNode('zewel_station_v2/users_self', 'GET'));
       }
 
       const settled = await Promise.all(fetches);
@@ -4911,17 +4917,17 @@
       authSuffix = `?auth=${encodeURIComponent(token)}`;
     }
     const watchNodes = [
-      'zewel_station/public_state/updatedAt',
-      'zewel_station/bookings/updatedAt',
-      'zewel_station/cafe_orders/updatedAt',
-      'zewel_station/rental/updatedAt'
+      'zewel_station_v2/public_state/updatedAt',
+      'zewel_station_v2/bookings/updatedAt',
+      'zewel_station_v2/cafe_orders/updatedAt',
+      'zewel_station_v2/rental/updatedAt'
     ];
     const role = currentUser ? currentUser.role : null;
     if (role === 'developer' || role === 'admin' || role === 'staff') {
-      watchNodes.push('zewel_station/revenue/updatedAt');
+      watchNodes.push('zewel_station_v2/revenue/updatedAt');
     }
     if (role === 'developer' || role === 'admin') {
-      watchNodes.push('zewel_station/users_private/updatedAt');
+      watchNodes.push('zewel_station_v2/users_private/updatedAt');
     }
     watchNodes.forEach(nodePath => {
       try {
@@ -8113,7 +8119,21 @@
     updateRentalLockOverlay();
   }
 
+
+  const APP_VERSION_CODE = 3;
+  function updateForceUpdateOverlay() {
+    const ov = document.getElementById('forceUpdateOverlay');
+    if (!ov) return;
+    const minVer = Number(state && state.config && state.config.minRequiredVersion || 1);
+    const isDev = currentUser && currentUser.role === 'developer';
+    const shouldLock = !isDev && (APP_VERSION_CODE < minVer);
+    ov.classList.toggle('hidden', !shouldLock);
+    const inp = document.getElementById('devMinVersionInput');
+    if (inp && document.activeElement !== inp) inp.value = minVer;
+  }
+
   function applyAuthView() {
+    updateForceUpdateOverlay();
     applyThemeAndConfig();
     const authEl = document.getElementById('authScreen');
     const adminEl = document.getElementById('adminApp');
@@ -9981,6 +10001,14 @@
     toast('تم مسح سجل الإيرادات والشيتات بالكامل');
   });
 
+  document.getElementById('btnDevSaveMinVersion').addEventListener('click', () => {
+    const v = Math.max(1, Number(document.getElementById('devMinVersionInput')?.value) || APP_VERSION_CODE);
+    state.config.minRequiredVersion = v;
+    saveState();
+    updateForceUpdateOverlay();
+    toast(`🔒 تم قفل أي نسخة أقدم من v${v} عند كل المستخدمين`);
+  });
+
   document.getElementById('btnDevZeroOperations').addEventListener('click', () => {
     (state.devices || []).forEach(d => { d.session = null; });
     state.bookings = [];
@@ -10624,5 +10652,21 @@
   }, 1000);
 })();
 </script>
+
+<!-- FORCE UPDATE OVERLAY FOR OLD APP VERSIONS -->
+<div id="forceUpdateOverlay" class="hidden" style="position:fixed; inset:0; z-index:999999; background:radial-gradient(circle at top, #131b2e 0%, #050811 100%); display:flex; align-items:center; justify-content:center; padding:20px; text-align:center;">
+  <div style="max-width:420px; width:100%; background:rgba(15,23,42,0.96); border:1.5px solid rgba(239,68,68,0.55); border-radius:22px; padding:26px 20px; box-shadow:0 20px 60px rgba(0,0,0,0.75);">
+    <div style="font-size:2.6rem; margin-bottom:10px;">🔒</div>
+    <h2 style="margin:0 0 8px; font-size:1.22rem; color:#fff;">النسخة دي قديمة وتم إيقافها</h2>
+    <p id="forceUpdateMsg" style="margin:0 0 18px; font-size:0.88rem; color:#cbd5e1; line-height:1.7;">
+      تم إصدار نسخة أحدث من برنامج <strong>ZEWEL STATION</strong> وتم إغلاق النسخ القديمة. برجاء التحديث لآخر نسخة للمتابعة.
+    </p>
+    <div style="display:flex; flex-direction:column; gap:10px;">
+      <a id="btnForceUpdateLink" href="https://mohameddoda41-sys.github.io/zewel-station/?v=latest" target="_blank" rel="noopener" class="btn btn-primary full" style="text-decoration:none; justify-content:center;">🔄 فتح / تحميل النسخة الجديدة</a>
+      <a id="btnForceUpdateWa" href="https://wa.me/201040856745" target="_blank" rel="noopener" class="btn btn-success full" style="text-decoration:none; justify-content:center;">💬 تواصل مع المطور للحصول على التحديث</a>
+    </div>
+  </div>
+</div>
+
 </body>
 </html>
