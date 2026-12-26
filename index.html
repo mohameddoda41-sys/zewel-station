@@ -6,7 +6,7 @@
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
 <meta http-equiv="Pragma" content="no-cache" />
 <meta http-equiv="Expires" content="0" />
-<meta name="zewel-build" content="20261224-2030" />
+<meta name="zewel-build" content="20261226-2035" />
 <title>ZEWEL STATION — نظام إدارة وتأجير 15 جهاز</title>
   <meta name="theme-color" content="#070b14" />
   <meta name="application-name" content="ZEWEL STATION" />
@@ -3073,7 +3073,42 @@
   <section class="view" id="view-settings">
     <div class="panel">
       <div class="panel-header">
+        <div class="panel-title">🏪 اسم المكان وروابط الدفع الإلكتروني</div>
+        <button class="btn btn-success btn-sm" id="btnAdminSaveLoungeInfo" type="button">💾 حفظ ونشر للكل</button>
+      </div>
+      <div class="form-grid" style="grid-template-columns:repeat(auto-fit, minmax(210px, 1fr));">
+        <div class="form-group">
+          <label class="form-label" for="adminLoungeNameInput">اسم المكان</label>
+          <input class="input" id="adminLoungeNameInput" placeholder="ZEWEL STATION" />
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="adminInstapayUrlInput">رابط InstaPay</label>
+          <input class="input" id="adminInstapayUrlInput" placeholder="https://ipn.eg/..." />
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="adminVfcashUrlInput">رابط Vodafone Cash</label>
+          <input class="input" id="adminVfcashUrlInput" placeholder="http://vf.eg/..." />
+        </div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-header">
         <div class="panel-title">🎮 إعدادات وأسعار الأجهزة والبلياردو</div>
+        <button class="btn btn-success btn-sm" id="btnAdminSaveAllDevices" type="button">💾 حفظ كل الأجهزة للكل</button>
+      </div>
+      <div class="form-grid dev-add-grid" style="margin-bottom:12px; padding:10px; border-radius:12px; background:rgba(255,255,255,0.03); border:1px solid rgba(148,163,184,0.18);">
+        <input class="input" id="adminNewDevName" placeholder="اسم جهاز جديد (مثال: D1)" />
+        <select class="select" id="adminNewDevType">
+          <option value="ps5">PS5</option>
+          <option value="ps4">PS4</option>
+          <option value="vip">غرفة VIP</option>
+          <option value="billiard">🎱 ترابيزة بلياردو</option>
+        </select>
+        <input class="input" id="adminNewDevRoom" placeholder="المكان (مثال: صالة A)" value="صالة PS5" />
+        <input class="input" id="adminNewDevSingle" type="number" min="1" placeholder="سعر الزوجي" value="50" />
+        <input class="input" id="adminNewDevMulti" type="number" min="1" placeholder="سعر المالتي" value="70" />
+        <button class="btn btn-primary btn-sm" id="btnAdminAddDevice" type="button">+ إضافة جهاز</button>
       </div>
       <div class="settings-grid" id="settingsDevicesGrid"></div>
     </div>
@@ -3974,6 +4009,7 @@
       instapayUrl: 'https://ipn.eg/S/mohamed_doda3/instapay/7oFGI7',
       vfcashUrl: 'http://vf.eg/vfcash?id=mt&qrId=QJ0KSO',
       devicesRenamedABCv2: true,
+      devicesA1A3Ps4v3: true,
       theme: {
         psBlue: '#0070d1',
         psCyan: '#00d2ff',
@@ -4100,6 +4136,17 @@
       const billiardDevs = state.devices.filter(d => d.type === 'billiard');
       state.devices = [...buildDefaultPsDevices(), ...billiardDevs];
       state.config.devicesRenamedABCv2 = true;
+      state.config.devicesA1A3Ps4v3 = true;
+    }
+    if (!state.config.devicesA1A3Ps4v3 && Array.isArray(state.devices)) {
+      state.devices.forEach(d => {
+        if (['A1', 'A2', 'A3'].includes(String(d.name || '').trim())) {
+          d.type = 'ps4';
+          d.singleRate = 30;
+          d.multiRate = 40;
+        }
+      });
+      state.config.devicesA1A3Ps4v3 = true;
     }
     if (!state.config.instapayUrl) state.config.instapayUrl = 'https://ipn.eg/S/mohamed_doda3/instapay/7oFGI7';
     if (!state.config.vfcashUrl || state.config.vfcashUrl === 'http://vf.eg/vfcash?id=mt&qrId=peVLFq') state.config.vfcashUrl = 'http://vf.eg/vfcash?id=mt&qrId=QJ0KSO';
@@ -4221,7 +4268,7 @@
 
   function buildDefaultPsDevices() {
     const ps5A = ['A1', 'A2', 'A3'].map((name, idx) => ({
-      id: idx + 1, name, type: 'ps5', room: 'صالة A', singleRate: 50, multiRate: 70, maintenance: false, session: null
+      id: idx + 1, name, type: 'ps4', room: 'صالة A', singleRate: 30, multiRate: 40, maintenance: false, session: null
     }));
     const ps5B = ['B1', 'B2', 'B3', 'B4', 'B5', 'B6'].map((name, idx) => ({
       id: idx + 4, name, type: 'ps5', room: 'صالة B', singleRate: 50, multiRate: 70, maintenance: false, session: null
@@ -4762,9 +4809,9 @@
         const savedFbKey = state.config.firebaseApiKey;
 
         const pubTs = Number(pub && pub.updatedAt || 0);
-        const pubHasV2Devices = Boolean(pub && pub.config && pub.config.devicesRenamedABCv2);
+        const pubHasV3Devices = Boolean(pub && pub.config && pub.config.devicesA1A3Ps4v3);
         const pubIsNewer = force || pubTs > localTs;
-        const acceptPubDevices = pubIsNewer && pubHasV2Devices;
+        const acceptPubDevices = pubIsNewer && pubHasV3Devices;
         const merged = {
           loungeName: pubIsNewer ? (pub.loungeName || state.loungeName) : state.loungeName,
           devices: acceptPubDevices ? toCleanArray(pub.devices, state.devices) : state.devices,
@@ -4869,6 +4916,13 @@
       'zewel_station/cafe_orders/updatedAt',
       'zewel_station/rental/updatedAt'
     ];
+    const role = currentUser ? currentUser.role : null;
+    if (role === 'developer' || role === 'admin' || role === 'staff') {
+      watchNodes.push('zewel_station/revenue/updatedAt');
+    }
+    if (role === 'developer' || role === 'admin') {
+      watchNodes.push('zewel_station/users_private/updatedAt');
+    }
     watchNodes.forEach(nodePath => {
       try {
         const es = new EventSource(`${base}/${nodePath}.json${authSuffix}`);
@@ -6786,6 +6840,12 @@
   }
 
   function renderSettings() {
+    const lnIn = document.getElementById('adminLoungeNameInput');
+    const ipIn = document.getElementById('adminInstapayUrlInput');
+    const vfIn = document.getElementById('adminVfcashUrlInput');
+    if (lnIn && document.activeElement !== lnIn) lnIn.value = state.loungeName || 'ZEWEL STATION';
+    if (ipIn && document.activeElement !== ipIn) ipIn.value = (state.config && state.config.instapayUrl) || '';
+    if (vfIn && document.activeElement !== vfIn) vfIn.value = (state.config && state.config.vfcashUrl) || '';
     const dg = document.getElementById('settingsDevicesGrid');
     const isEditingSettingsDevs = dg && document.activeElement && dg.contains(document.activeElement);
     if (!isEditingSettingsDevs) dg.innerHTML = state.devices.map(d => `
@@ -6818,7 +6878,10 @@
             <input class="input" type="number" min="1" style="padding:6px 8px; font-size:0.8rem;" data-field="multiRate" value="${d.multiRate}" />
           </div>
         </div>`}
-        <button class="btn btn-sm btn-primary" data-save-dev="${d.id}" type="button">حفظ الجهاز</button>
+        <div style="display:flex; gap:6px;">
+          <button style="flex:1;" class="btn btn-sm btn-primary" data-save-dev="${d.id}" type="button">حفظ الجهاز</button>
+          <button class="btn btn-danger btn-sm" data-del-sdev="${d.id}" type="button" title="حذف الجهاز">🗑️</button>
+        </div>
       </div>`).join('');
 
     const drinksOn = state.config.drinksPageEnabled !== false;
@@ -8923,6 +8986,73 @@
       return;
     }
 
+    if (e.target.closest('#btnAdminSaveLoungeInfo')) {
+      const ln = (document.getElementById('adminLoungeNameInput')?.value || '').trim();
+      const ip = sanitizeUrl((document.getElementById('adminInstapayUrlInput')?.value || '').trim());
+      const vf = sanitizeUrl((document.getElementById('adminVfcashUrlInput')?.value || '').trim());
+      if (ln) state.loungeName = ln;
+      if (ip) state.config.instapayUrl = ip;
+      if (vf) state.config.vfcashUrl = vf;
+      saveState();
+      applyThemeAndConfig();
+      renderAll();
+      toast('💾 تم حفظ اسم المكان وروابط الدفع ونشرها للكل فوراً');
+      return;
+    }
+
+    if (e.target.closest('#btnAdminAddDevice')) {
+      const name = (document.getElementById('adminNewDevName')?.value || '').trim();
+      if (!name) { toast('اكتب اسم الجهاز الأول', true); return; }
+      const type = document.getElementById('adminNewDevType')?.value || 'ps5';
+      const room = (document.getElementById('adminNewDevRoom')?.value || '').trim() || 'صالة';
+      const singleRate = Math.max(1, Number(document.getElementById('adminNewDevSingle')?.value) || 30);
+      const multiRate = type === 'billiard' ? singleRate : Math.max(1, Number(document.getElementById('adminNewDevMulti')?.value) || 40);
+      const nextId = state.devices.reduce((m, d) => Math.max(m, Number(d.id) || 0), 0) + 1;
+      state.devices.push({ id: nextId, name, type, room, singleRate, multiRate, maintenance: false, session: null });
+      document.getElementById('adminNewDevName').value = '';
+      saveState();
+      renderAll();
+      toast(`✅ تم إضافة ${name} ونشره للكل فوراً`);
+      return;
+    }
+
+    if (e.target.closest('#btnAdminSaveAllDevices')) {
+      const cards = document.querySelectorAll('#settingsDevicesGrid [data-sdev]');
+      let cnt = 0;
+      cards.forEach(card => {
+        const id = Number(card.dataset.sdev);
+        const dev = state.devices.find(d => d.id === id);
+        if (!dev) return;
+        dev.name = (card.querySelector('[data-field="name"]')?.value || '').trim() || dev.name;
+        dev.room = (card.querySelector('[data-field="room"]')?.value || '').trim() || dev.room;
+        dev.type = card.querySelector('[data-field="type"]')?.value || dev.type;
+        dev.singleRate = Math.max(1, Number(card.querySelector('[data-field="singleRate"]')?.value) || dev.singleRate);
+        const mEl = card.querySelector('[data-field="multiRate"]');
+        dev.multiRate = (dev.type === 'billiard' || !mEl) ? dev.singleRate : Math.max(1, Number(mEl.value) || dev.multiRate);
+        cnt++;
+      });
+      if (cnt) {
+        if (document.activeElement) document.activeElement.blur();
+        saveState();
+        renderAll();
+        toast(`💾 تم حفظ تعديلات ${cnt} جهاز ونشرها للكل فوراً`);
+      }
+      return;
+    }
+
+    const delSdev = e.target.closest('[data-del-sdev]');
+    if (delSdev) {
+      if (state.devices.length <= 1) { toast('لازم يفضل جهاز واحد على الأقل', true); return; }
+      const id = Number(delSdev.dataset.delSdev);
+      const target = state.devices.find(d => d.id === id);
+      if (target && target.session) { toast('اقفل الجلسة الشغالة على الجهاز ده قبل حذفه', true); return; }
+      state.devices = state.devices.filter(d => d.id !== id);
+      saveState();
+      renderAll();
+      toast(`🗑️ تم حذف ${target ? target.name : 'الجهاز'} ونشر التعديل للكل`);
+      return;
+    }
+
     const delSnack = e.target.closest('[data-del-snack]');
     if (delSnack) {
       state.snacks.splice(Number(delSnack.dataset.delSnack), 1);
@@ -9887,7 +10017,12 @@
     if (!t || t.tagName !== 'SELECT') return;
     const rates = DEFAULT_RATES_BY_TYPE[t.value];
     if (!rates) return;
-    if (t.id === 'devNewType') {
+    if (t.id === 'adminNewDevType') {
+      const sEl = document.getElementById('adminNewDevSingle');
+      const mEl = document.getElementById('adminNewDevMulti');
+      if (sEl) sEl.value = rates.single;
+      if (mEl) { mEl.value = rates.multi; mEl.disabled = (t.value === 'billiard'); }
+    } else if (t.id === 'devNewType') {
       const sEl = document.getElementById('devNewSingle');
       const mEl = document.getElementById('devNewMulti');
       if (sEl) sEl.value = rates.single;
